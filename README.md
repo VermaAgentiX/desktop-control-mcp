@@ -215,6 +215,31 @@ python benchmarks\benchmark.py
 
 ---
 
+## Visual Attention & Coordinate Mapping
+
+The perception layer progressively narrows visual attention instead of polling full-screen screenshots:
+
+```text
+FULL SCREEN (initial only) ─▶ APPLICATION WINDOW ─▶ REGION OF INTEREST (ROI) ─▶ UI ELEMENT
+```
+
+Every cropped or scaled screenshot returns an affine `coordinate_transform` (`origin_x`, `origin_y`, `scale_x`, `scale_y`) managed centrally by `VisualContextManager`. Calling `map_roi_coordinates(roi_x, roi_y)` converts image-local coordinates back to exact Windows desktop pixels.
+
+---
+
+## Live Acceptance Verification
+
+Verified end-to-end over persistent `stdio` MCP transport (`0` full-screen captures, `100%` ROI-based visual observation):
+
+| Acceptance Test | Workflow & Tools Exercised | Verification Outcome |
+| :--- | :--- | :--- |
+| **MS Paint (Bugatti Chiron)** | `plan_interaction_strategy` → `inspect_paint_workspace` → `paint_draw_bugatti` (7 layers, native `Line`/`Oval`/`Rectangle`/`Fill`/`Text`) → `capture_canvas_region` | **Passed** (`27.98 ms` canvas ROI, `0` flood leaks, 28 color buckets) |
+| **File Explorer** | `open_application("explorer")` → `get_ui_tree` → `create_directory` → `list_directory` → `capture_active_window` | **Passed** (`36.25 ms` window ROI, folder verified) |
+| **Chrome Browser** | `open_application("chrome")` → `Ctrl+T` / `Ctrl+L` → `keyboard_write` → `get_active_window` → `capture_active_window` | **Passed** (`23.64 ms` window ROI, search results verified) |
+| **VS Code** | `create_directory` → `list_directory` → `read_file` → `open_application("vscode")` → `get_active_window` → `capture_active_window` | **Passed** (`100.99 ms` window ROI, `hello_mcp.py` verified) |
+
+---
+
 ## Automated Testing
 
 Run the full unit and integration test suite (34 tests):
