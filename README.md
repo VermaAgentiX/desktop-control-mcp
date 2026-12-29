@@ -91,8 +91,8 @@ pc_control/
 ### 1. Clone & Install
 
 ```powershell
-git clone https://github.com/VermaAgentiX/Octopus-Desktop-Control-MCP.git
-cd Octopus-Desktop-Control-MCP
+git clone https://github.com/VermaAgentiX/desktop-control-mcp.git
+cd desktop-control-mcp
 
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
@@ -114,14 +114,14 @@ Add the server to your MCP client configuration (e.g., `mcp_config.json` for Goo
 {
   "mcpServers": {
     "octopus-desktop-control": {
-      "command": "C:\\path\\to\\Octopus-Desktop-Control-MCP\\.venv\\Scripts\\python.exe",
+      "command": "C:\\path\\to\\desktop-control-mcp\\.venv\\Scripts\\python.exe",
       "args": [
         "-m",
         "desktop_mcp.server"
       ],
-      "cwd": "C:\\path\\to\\Octopus-Desktop-Control-MCP",
+      "cwd": "C:\\path\\to\\desktop-control-mcp",
       "env": {
-        "PYTHONPATH": "C:\\path\\to\\Octopus-Desktop-Control-MCP",
+        "PYTHONPATH": "C:\\path\\to\\desktop-control-mcp",
         "PYTHONUNBUFFERED": "1"
       }
     }
