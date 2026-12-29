@@ -14,14 +14,18 @@ from pydantic import Field
 
 from desktop_mcp import __version__
 from desktop_mcp.config import get_settings, set_dpi_awareness
+from desktop_mcp.core import agent_policy as policy_core
 from desktop_mcp.core import command as cmd_core
+from desktop_mcp.core import creative as creative_core
 from desktop_mcp.core import filesystem as fs_core
 from desktop_mcp.core import keyboard as kb_core
 from desktop_mcp.core import mouse as mouse_core
+from desktop_mcp.core import perception as perc_core
 from desktop_mcp.core import process as proc_core
 from desktop_mcp.core import screen as screen_core
 from desktop_mcp.core import system as sys_core
 from desktop_mcp.core import window as win_core
+from desktop_mcp.core.context import get_visual_context as get_vc_manager
 from desktop_mcp.core.observer import get_observer
 from desktop_mcp.core.ui_inspector import get_ui_engine
 from desktop_mcp.utils.cache import get_cache
@@ -98,7 +102,10 @@ async def _exec_input(op_name: str, func: Any, *args: Any, **kwargs: Any) -> dic
         result = await get_coordinator().run_input_action(func, *args, **kwargs)
         ms = elapsed_ms(start)
         tracker.record(op_name, ms, success=True)
-        return ok_response(result if isinstance(result, dict) else {"result": result}, ms)
+        get_observer().mark_activity()
+        res_dict = result if isinstance(result, dict) else {"result": result}
+        get_vc_manager().record_action(op_name, res_dict)
+        return ok_response(res_dict, ms)
     except Exception as exc:
         ms = elapsed_ms(start)
         tracker.record(op_name, ms, success=False)
@@ -132,6 +139,39 @@ async def get_screen_info(refresh: bool = False) -> dict[str, Any]:
     return await _exec_blocking("get_screen_info", screen_core.get_screen_info, refresh=refresh)
 
 
+async def _exec_capture(op_name: str, func: Any, *args: Any, **kwargs: Any) -> ToolResult:
+    """Shared wrapper for screenshot/ROI tools returning ImageContent + coordinate transform metadata."""
+    start = now_ns()
+    tracker = get_performance_tracker()
+    try:
+        res = await get_coordinator().run_blocking(func, *args, **kwargs)
+        ms = elapsed_ms(start)
+        tracker.record(op_name, ms, success=True)
+
+        meta = {k: v for k, v in res.items() if k != "data"}
+        meta["ok"] = True
+        meta["execution_ms"] = ms
+
+        content: list[Any] = []
+        raw_data = res.get("data") or b""
+        if raw_data:
+            img_block = Image(data=raw_data, format=res["format"]).to_image_content(
+                mime_type=res["mime_type"]
+            )
+            content.append(img_block)
+        content.append(mcp_types.TextContent(type="text", text=json.dumps(meta)))
+        return ToolResult(content=content, structured_content=meta)
+    except Exception as exc:
+        ms = elapsed_ms(start)
+        tracker.record(op_name, ms, success=False)
+        err = error_response(str(exc), ms, error_type=type(exc).__name__)
+        return ToolResult(
+            content=[mcp_types.TextContent(type="text", text=json.dumps(err))],
+            structured_content=err,
+            is_error=True,
+        )
+
+
 @mcp.tool()
 async def capture_screen(
     region: Annotated[dict[str, int] | None, Field(description="Optional region {left, top, width, height}.")] = None,
@@ -140,54 +180,166 @@ async def capture_screen(
     quality: Annotated[int | None, Field(ge=1, le=95, description="JPEG quality (1-95).")] = None,
     max_width: Annotated[int | None, Field(ge=0, le=7680, description="Downscale width cap (0 disables resize).")] = None,
     scale: Annotated[float | None, Field(ge=0.05, le=1.0, description="Optional explicit scale factor (0.05-1.0).")] = None,
+    skip_if_unchanged: Annotated[bool, Field(description="If true, omit redundant image payload when frame matches last hash.")] = False,
 ) -> ToolResult:
-    """Capture a desktop screenshot using MSS and return both MCP image content and timing metadata."""
-    start = now_ns()
-    tracker = get_performance_tracker()
-    try:
-        res = await get_coordinator().run_blocking(
-            screen_core.capture_screen,
-            region=region,
-            monitor=monitor,
-            image_format=image_format,
-            quality=quality,
-            max_width=max_width,
-            scale=scale,
-        )
-        ms = elapsed_ms(start)
-        tracker.record("capture_screen", ms, success=True)
+    """Capture desktop or region screenshot via MSS (prefer ROI tools below when full desktop isn't needed)."""
+    return await _exec_capture(
+        "capture_screen",
+        screen_core.capture_screen,
+        region=region,
+        monitor=monitor,
+        image_format=image_format,
+        quality=quality,
+        max_width=max_width,
+        scale=scale,
+        skip_if_unchanged=skip_if_unchanged,
+    )
 
-        img_block = Image(data=res["data"], format=res["format"]).to_image_content(
-            mime_type=res["mime_type"]
-        )
-        meta = {
-            "ok": True,
-            "execution_ms": ms,
-            "capture_ms": res["capture_ms"],
-            "encode_ms": res["encode_ms"],
-            "format": res["format"],
-            "mime_type": res["mime_type"],
-            "width": res["width"],
-            "height": res["height"],
-            "original_width": res["original_width"],
-            "original_height": res["original_height"],
-            "bytes_size": res["bytes_size"],
-            "monitor": res["monitor"],
-            "region": res["region"],
-        }
-        return ToolResult(
-            content=[img_block, mcp_types.TextContent(type="text", text=json.dumps(meta))],
-            structured_content=meta,
-        )
-    except Exception as exc:
-        ms = elapsed_ms(start)
-        tracker.record("capture_screen", ms, success=False)
-        err = error_response(str(exc), ms, error_type=type(exc).__name__)
-        return ToolResult(
-            content=[mcp_types.TextContent(type="text", text=json.dumps(err))],
-            structured_content=err,
-            is_error=True,
-        )
+
+@mcp.tool()
+async def capture_screen_region(
+    x: int,
+    y: int,
+    width: Annotated[int, Field(ge=1, le=7680)],
+    height: Annotated[int, Field(ge=1, le=4320)],
+    image_format: str | None = None,
+    quality: Annotated[int | None, Field(ge=1, le=95)] = None,
+    max_width: Annotated[int | None, Field(ge=0, le=7680)] = None,
+    skip_if_unchanged: bool = False,
+) -> ToolResult:
+    """Capture a specific desktop ROI (x, y, width, height) with exact ROI-to-screen coordinate transform."""
+    return await _exec_capture(
+        "capture_screen_region",
+        screen_core.capture_screen_region,
+        x=x,
+        y=y,
+        width=width,
+        height=height,
+        image_format=image_format,
+        quality=quality,
+        max_width=max_width,
+        skip_if_unchanged=skip_if_unchanged,
+    )
+
+
+@mcp.tool()
+async def capture_active_window(
+    padding: Annotated[int, Field(ge=0, le=200)] = 0,
+    image_format: str | None = None,
+    quality: Annotated[int | None, Field(ge=1, le=95)] = None,
+    max_width: Annotated[int | None, Field(ge=0, le=7680)] = None,
+    skip_if_unchanged: bool = False,
+) -> ToolResult:
+    """Capture only the active foreground window instead of the entire desktop."""
+    return await _exec_capture(
+        "capture_active_window",
+        screen_core.capture_active_window,
+        padding=padding,
+        image_format=image_format,
+        quality=quality,
+        max_width=max_width,
+        skip_if_unchanged=skip_if_unchanged,
+    )
+
+
+@mcp.tool()
+async def capture_element(
+    element_id: str,
+    padding: Annotated[int, Field(ge=0, le=100)] = 4,
+    image_format: str | None = None,
+    quality: Annotated[int | None, Field(ge=1, le=95)] = None,
+    skip_if_unchanged: bool = False,
+) -> ToolResult:
+    """Capture a tight ROI around a cached UI Automation element."""
+    return await _exec_capture(
+        "capture_element",
+        screen_core.capture_element,
+        element_id=element_id,
+        padding=padding,
+        image_format=image_format,
+        quality=quality,
+        skip_if_unchanged=skip_if_unchanged,
+    )
+
+
+@mcp.tool()
+async def capture_region_around(
+    x: int,
+    y: int,
+    radius: Annotated[int, Field(ge=10, le=1500)] = 150,
+    image_format: str | None = None,
+    quality: Annotated[int | None, Field(ge=1, le=95)] = None,
+    skip_if_unchanged: bool = False,
+) -> ToolResult:
+    """Capture a local ROI centered at desktop coordinate (x, y) with given pixel radius."""
+    return await _exec_capture(
+        "capture_region_around",
+        screen_core.capture_region_around,
+        x=x,
+        y=y,
+        radius=radius,
+        image_format=image_format,
+        quality=quality,
+        skip_if_unchanged=skip_if_unchanged,
+    )
+
+
+@mcp.tool()
+async def capture_toolbar_region(
+    hwnd: int | None = None,
+    refresh: bool = False,
+    image_format: str | None = None,
+    quality: Annotated[int | None, Field(ge=1, le=95)] = None,
+) -> ToolResult:
+    """Detect via UIA and capture only the active window's toolbar/ribbon region."""
+    return await _exec_capture(
+        "capture_toolbar_region",
+        screen_core.capture_toolbar_region,
+        hwnd=hwnd,
+        refresh=refresh,
+        image_format=image_format,
+        quality=quality,
+    )
+
+
+@mcp.tool()
+async def capture_canvas_region(
+    hwnd: int | None = None,
+    refresh: bool = False,
+    image_format: str | None = None,
+    quality: Annotated[int | None, Field(ge=1, le=95)] = None,
+    max_width: Annotated[int | None, Field(ge=0, le=7680)] = None,
+) -> ToolResult:
+    """Detect via UIA and capture only the active drawing/editor canvas region."""
+    return await _exec_capture(
+        "capture_canvas_region",
+        screen_core.capture_canvas_region,
+        hwnd=hwnd,
+        refresh=refresh,
+        image_format=image_format,
+        quality=quality,
+        max_width=max_width,
+    )
+
+
+@mcp.tool()
+async def capture_changed_regions(
+    monitor: int = 1,
+    padding: Annotated[int, Field(ge=0, le=200)] = 16,
+    min_area: Annotated[int, Field(ge=16, le=100000)] = 64,
+    image_format: str | None = None,
+    quality: Annotated[int | None, Field(ge=1, le=95)] = None,
+) -> ToolResult:
+    """Detect pixel diffs since last baseline and return only the tight bounding ROI of changes."""
+    return await _exec_capture(
+        "capture_changed_regions",
+        screen_core.capture_changed_regions,
+        monitor=monitor,
+        padding=padding,
+        min_area=min_area,
+        image_format=image_format,
+        quality=quality,
+    )
 
 
 @mcp.tool()
@@ -744,19 +896,160 @@ async def reset_emergency_stop() -> dict[str, Any]:
 
 @mcp.tool()
 async def health_check() -> dict[str, Any]:
-    """Return server health, emergency stop status, cache stats, observer status, and operation latencies."""
+    """Return server health, emergency stop status, cache stats, visual context stats, and latencies."""
     start = now_ns()
     settings = get_settings()
+    vc = get_vc_manager().snapshot()
     payload = {
         "status": "healthy",
         "version": __version__,
         "emergency_stop": get_emergency_stop().is_stopped(),
         "observer": get_observer().status(),
         "cache": get_cache().stats(),
+        "visual_context": {
+            "active_application": vc["active_application"],
+            "active_hwnd": vc["active_hwnd"],
+            "full_screen_captures": vc["full_screen_captures"],
+            "roi_captures": vc["roi_captures"],
+            "roi_usage_ratio": vc["roi_usage_ratio"],
+            "skipped_identical_captures": vc["skipped_identical_captures"],
+            "bytes_saved_estimate": vc["bytes_saved_estimate"],
+        },
         "permitted_dirs": settings.permitted_dirs,
         "performance": get_performance_tracker().summary(),
     }
     return ok_response(payload, elapsed_ms(start))
+
+
+# =============================================================================
+# J. Visual Context, Perception, Policy & Creative Control Tools
+# =============================================================================
+
+
+@mcp.tool()
+async def detect_interface_regions(
+    hwnd: int | None = None,
+    refresh: bool = False,
+) -> dict[str, Any]:
+    """Identify toolbar, canvas, and tool-group regions via UIA without taking screenshots."""
+    return await _exec_blocking(
+        "detect_interface_regions",
+        perc_core.detect_interface_regions,
+        hwnd=hwnd,
+        refresh=refresh,
+    )
+
+
+@mcp.tool()
+async def read_text_in_region(
+    x: int,
+    y: int,
+    width: Annotated[int, Field(ge=1, le=7680)],
+    height: Annotated[int, Field(ge=1, le=4320)],
+    prefer_uia: bool = True,
+) -> dict[str, Any]:
+    """Read text in a desktop ROI using UIA first, falling back to Windows OCR with desktop coords."""
+    return await _exec_blocking(
+        "read_text_in_region",
+        perc_core.read_text_in_region,
+        x=x,
+        y=y,
+        width=width,
+        height=height,
+        prefer_uia=prefer_uia,
+    )
+
+
+@mcp.tool()
+async def get_visual_context() -> dict[str, Any]:
+    """Return current visual context: active app, window/canvas/toolbar bounds, tool state, and transform."""
+    start = now_ns()
+    return ok_response(get_vc_manager().snapshot(), elapsed_ms(start))
+
+
+@mcp.tool()
+async def map_roi_coordinates(
+    roi_x: float,
+    roi_y: float,
+    origin_x: int | None = None,
+    origin_y: int | None = None,
+    scale_x: float | None = None,
+    scale_y: float | None = None,
+) -> dict[str, Any]:
+    """Convert image-local (roi_x, roi_y) coordinates into exact Windows desktop (screen_x, screen_y)."""
+    start = now_ns()
+    mapped = get_vc_manager().map_roi_to_screen(
+        roi_x=roi_x,
+        roi_y=roi_y,
+        origin_x=origin_x,
+        origin_y=origin_y,
+        scale_x=scale_x,
+        scale_y=scale_y,
+    )
+    return ok_response(mapped, elapsed_ms(start))
+
+
+@mcp.tool()
+async def plan_interaction_strategy(
+    objective: str,
+    target_app: str | None = None,
+) -> dict[str, Any]:
+    """Generate an Observe-Think-Act-Verify interaction plan choosing optimal UIA/ROI/native tools."""
+    return await _exec_blocking(
+        "plan_interaction_strategy",
+        policy_core.plan_interaction_strategy,
+        objective=objective,
+        target_app=target_app,
+    )
+
+
+@mcp.tool()
+async def inspect_paint_workspace(
+    hwnd: int | None = None,
+    refresh: bool = True,
+) -> dict[str, Any]:
+    """Inspect MS Paint via UIA to map canvas boundaries, tools, native shapes, and color palette."""
+    return await _exec_blocking(
+        "inspect_paint_workspace",
+        creative_core.inspect_paint_workspace,
+        hwnd=hwnd,
+        refresh=refresh,
+    )
+
+
+@mcp.tool()
+async def paint_draw_bugatti(verify_layers: bool = True) -> ToolResult:
+    """Execute the full layered Bugatti Chiron drawing workflow in MS Paint with ROI verification."""
+    start = now_ns()
+    tracker = get_performance_tracker()
+    try:
+        res = await get_coordinator().run_input_action(
+            creative_core.draw_bugatti_chiron_in_paint,
+            verify_layers=verify_layers,
+            timeout=60.0,
+        )
+        ms = elapsed_ms(start)
+        tracker.record("paint_draw_bugatti", ms, success=True)
+        get_observer().mark_activity()
+
+        img_bytes = res.pop("canvas_image_bytes", b"")
+        img_fmt = res.pop("canvas_image_format", "jpeg")
+        img_mime = res.pop("canvas_image_mime", "image/jpeg")
+        meta = ok_response(res, ms)
+        content: list[Any] = []
+        if img_bytes:
+            content.append(Image(data=img_bytes, format=img_fmt).to_image_content(mime_type=img_mime))
+        content.append(mcp_types.TextContent(type="text", text=json.dumps(meta)))
+        return ToolResult(content=content, structured_content=meta)
+    except Exception as exc:
+        ms = elapsed_ms(start)
+        tracker.record("paint_draw_bugatti", ms, success=False)
+        err = error_response(str(exc), ms, error_type=type(exc).__name__)
+        return ToolResult(
+            content=[mcp_types.TextContent(type="text", text=json.dumps(err))],
+            structured_content=err,
+            is_error=True,
+        )
 
 
 def main() -> None:

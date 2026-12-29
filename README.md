@@ -7,8 +7,8 @@
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastMCP](https://img.shields.io/badge/MCP-FastMCP%20stdio-00A67E)](https://github.com/jlowin/fastmcp)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6?logo=windows&logoColor=white)](https://www.microsoft.com/windows)
-[![Tools](https://img.shields.io/badge/MCP%20Tools-46-blueviolet)](#mcp-tool-reference-46-tools)
-[![Tests](https://img.shields.io/badge/Tests-27%20Passed-brightgreen)](#automated-testing)
+[![Tools](https://img.shields.io/badge/MCP%20Tools-60-blueviolet)](#mcp-tool-reference-60-tools)
+[![Tests](https://img.shields.io/badge/Tests-34%20Passed-brightgreen)](#automated-testing)
 
 </div>
 
@@ -20,12 +20,12 @@
 
 ### Key Highlights
 
-- **Sub-2 ms MCP Round-Trip Latency**: `health_check` (`1.40 ms`), `get_active_window` (`1.47 ms`), `keyboard_write` (`1.55 ms`), `find_ui_element` (`1.99 ms`), and `mouse_click` (`2.27 ms`) end-to-end over `stdio`.
-- **Fast Visual Observation**: Thread-local `MSS` screen capture + Pillow JPEG/PNG encoding in `~43.3 ms` end-to-end (`1280px` JPEG Q80).
-- **Per-Monitor DPI Awareness v2**: Coordinates automatically align across high-DPI and multi-monitor Windows displays.
-- **Dedicated UI Automation Engine**: Runs `pywinauto` inside an isolated COM STA thread with foreground-aware TTL caching (`0.072 ms` cached lookup).
-- **46 Async MCP Tools**: Covers screen capture, mouse/keyboard input, UI tree inspection, app lifecycle, CPU/RAM/Disk/Network/GPU telemetry, sandboxed filesystem CRUD, shell commands, background observation, and emergency stop controls.
-- **Defense-in-Depth Safety**: Emergency stop latch, re-entrant global input lock, directory sandboxing, command allowlist + destructive confirmation gates, and protected OS process guards.
+- **Intelligent ROI Visual Perception**: Progressively narrows attention (`FULL SCREEN → APPLICATION WINDOW → ROI → ELEMENT`), cutting capture+encode latency by **5.43×** (`36.76 ms → 6.77 ms`) and payload size by **91.31%** (`71.9 KB → 6.2 KB`), with built-in frame deduplication and `numpy` changed-region detection.
+- **Centralized Coordinate Mapping & Visual Context**: Every cropped ROI preserves an exact affine `CoordinateTransform` (`origin_x, origin_y, scale_x, scale_y`) mapped centrally by `VisualContextManager`.
+- **Sub-2 ms MCP Round-Trip Latency**: `health_check` (`1.50 ms`), `get_active_window` (`1.49 ms`), `map_roi_coordinates` (`1.47 ms`), `find_ui_element` (`1.52 ms` median), and `mouse_click` (`2.39 ms`) end-to-end over `stdio`.
+- **Event-Driven Observation & Combined Perception**: Uses native Windows `SetWinEventHook` + adaptive polling, UIA region discovery, Windows `Windows.Media.Ocr` fallback, and `numpy` canvas/flood-leak analysis.
+- **Creative Application Intelligence**: UIA-guided workspace discovery, scaled geometric planning, native shape tool selection (`Oval`, `Line`, `Rectangle`, `Fill`, `Text`), and layered verification for MS Paint.
+- **60 Async MCP Tools & Defense-in-Depth Safety**: Emergency stop latch, re-entrant global input lock, directory sandboxing, command allowlist + destructive confirmation gates, and protected OS process guards.
 
 ---
 
@@ -34,10 +34,14 @@
 ```text
 pc_control/
 ├── desktop_mcp/
-│   ├── server.py              # FastMCP server, 46 async MCP tools, lifespan management
+│   ├── server.py              # FastMCP server, 60 async MCP tools, lifespan management
 │   ├── config.py              # Pydantic Settings (.env) + Per-Monitor DPI Awareness v2
 │   ├── core/
-│   │   ├── screen.py          # Thread-local persistent MSS capture + Pillow encode/resize
+│   │   ├── screen.py          # Persistent MSS capture, ROI cropping, dedup & numpy diffing
+│   │   ├── context.py         # VisualContextManager & centralized ROI-to-desktop mapping
+│   │   ├── perception.py      # UIA interface discovery, Windows OCR fallback & canvas analysis
+│   │   ├── creative.py        # MS Paint workspace discovery, geometric planner & verification
+│   │   ├── agent_policy.py    # Observe-Think-Act-Verify strategy & tool selection policy
 │   │   ├── mouse.py           # Native Win32 SetCursorPos + SendInput & screen bounds checks
 │   │   ├── keyboard.py        # Native Win32 SendInput (VK + KEYEVENTF_UNICODE) & hotkeys
 │   │   ├── window.py          # Win32 EnumWindows (DWM cloaking filter) & foreground focus
@@ -46,15 +50,15 @@ pc_control/
 │   │   ├── system.py          # psutil CPU/RAM/Disk/Network + NVML/nvidia-smi GPU metrics
 │   │   ├── filesystem.py      # Sandboxed file CRUD restricted to permitted directories
 │   │   ├── command.py         # Allowlisted PowerShell/CMD runner with timeout & guards
-│   │   └── observer.py        # Optional background desktop observer (window/process/dhash)
+│   │   └── observer.py        # Event-driven (SetWinEventHook) + adaptive desktop observer
 │   └── utils/
 │       ├── cache.py           # Thread-safe monotonic TTL cache with prefix invalidation
 │       ├── performance.py     # Nanosecond timers & rolling latency percentiles
 │       ├── validation.py      # Virtual screen bounds, key, path, and command validation
 │       └── safety.py          # EmergencyStop latch, AutomationCoordinator lock, logging
-├── tests/                     # 27 automated unit & integration tests (pytest + FastMCP Client)
+├── tests/                     # 34 automated unit & integration tests (pytest + FastMCP Client)
 ├── benchmarks/
-│   └── benchmark.py           # Local + end-to-end MCP stdio latency & throughput benchmark
+│   └── benchmark.py           # Local + end-to-end MCP stdio & Full-Screen vs ROI benchmark
 ├── scripts/
 │   ├── install.ps1            # Dependency installer & verification script
 │   ├── start_server.ps1       # Server launcher (foreground stdio or background check)
@@ -66,14 +70,15 @@ pc_control/
 
 ---
 
-## MCP Tool Reference (46 Tools)
+## MCP Tool Reference (60 Tools)
 
 | Category | Count | Tools |
 | :--- | :---: | :--- |
-| **Screen & Windows** | 5 | `get_screen_info`, `capture_screen`, `get_active_window`, `get_open_windows`, `focus_window` |
+| **Screen & ROI Perception** | 14 | `get_screen_info`, `capture_screen`, `capture_screen_region`, `capture_active_window`, `capture_element`, `capture_region_around`, `capture_toolbar_region`, `capture_canvas_region`, `capture_changed_regions`, `detect_interface_regions`, `read_text_in_region`, `get_active_window`, `get_open_windows`, `focus_window` |
 | **Mouse Control** | 6 | `mouse_move`, `mouse_click`, `mouse_double_click`, `mouse_drag`, `mouse_scroll`, `get_mouse_position` |
 | **Keyboard Control** | 5 | `keyboard_type`, `keyboard_press`, `keyboard_hotkey`, `keyboard_write`, `keyboard_release_all` |
 | **UI Automation** | 5 | `get_ui_tree`, `find_ui_element`, `click_ui_element`, `read_ui_element`, `set_ui_element_value` |
+| **Visual Context & Creative** | 5 | `get_visual_context`, `map_roi_coordinates`, `plan_interaction_strategy`, `inspect_paint_workspace`, `paint_draw_bugatti` |
 | **App Management** | 4 | `open_application`, `close_application`, `get_running_processes`, `get_process_info` |
 | **System Telemetry** | 6 | `get_system_info`, `get_cpu_usage`, `get_memory_usage`, `get_gpu_usage`, `get_disk_usage`, `get_network_usage` |
 | **File Management** | 6 | `list_directory`, `read_file`, `create_directory`, `move_file`, `copy_file`, `delete_file` |
@@ -169,31 +174,39 @@ All settings use the `DESKTOP_MCP_` prefix via `pydantic-settings`. Copy `.env.e
 
 Measured on Windows 11 (Python 3.11.0, 1920×1080 primary display, NVIDIA GeForce RTX 4050 Laptop GPU) over 20 iterations per metric (`100.0%` success rate):
 
+### Full-Screen vs. ROI Observation Comparison
+| Metric | Full Screen (1920×1080 → 1280w) | ROI (360×160) | Improvement |
+| :--- | ---: | ---: | ---: |
+| Capture + Encode Avg (ms) | `36.764` | `6.765` | **5.43× faster** |
+| MCP `stdio` Round-Trip Avg (ms) | `39.427` | `6.909` | **5.71× faster** |
+| Encoded JPEG Payload (bytes) | `71,906` | `6,249` | **91.31% smaller** |
+
 ### Local Core Execution
 | Operation | Avg (ms) | Median (ms) | P95 (ms) | Max (ms) |
 | :--- | ---: | ---: | ---: | ---: |
-| Screenshot Capture (`MSS`) | 17.854 | 17.663 | 19.681 | 21.595 |
-| Screenshot Encode (JPEG Q80, 1280px) | 23.253 | 23.009 | 24.319 | 30.315 |
-| Screenshot Total (Capture + Encode) | 41.854 | 41.451 | 45.619 | 50.495 |
-| Active Window Detection | 0.008 | 0.005 | 0.009 | 0.052 |
-| UI Element Lookup (Uncached, 10 runs) | 6.456 | 5.559 | 6.306 | 14.391 |
-| UI Element Lookup (Cached) | 0.072 | 0.066 | 0.112 | 0.123 |
-| Mouse Click (Win32 `SendInput`) | 0.777 | 0.492 | 1.611 | 4.464 |
-| System Monitor (CPU + Memory) | 8.037 | 0.100 | 0.506 | 158.060 |
+| Full Screenshot Total (`Capture + Encode`) | 36.764 | 35.004 | 40.874 | 65.362 |
+| ROI Screenshot Total (`360×160`) | 6.765 | 6.870 | 7.329 | 7.338 |
+| Changed-Region Pixel Diff (`numpy`) | 76.461 | 76.540 | 78.671 | 79.000 |
+| Active Window Detection | 0.008 | 0.005 | 0.009 | 0.056 |
+| UI Element Lookup (Uncached, 10 runs) | 6.731 | 5.665 | 7.344 | 14.797 |
+| UI Element Lookup (Cached) | 0.080 | 0.070 | 0.116 | 0.148 |
+| Mouse Click (Win32 `SendInput`) | 0.796 | 0.463 | 1.221 | 6.183 |
+| System Monitor (CPU + Memory) | 7.862 | 0.111 | 0.530 | 154.458 |
 
 ### End-to-End MCP `stdio` Round-Trip
 | MCP Tool | Round-Trip Avg (ms) | Round-Trip Median (ms) | Round-Trip P95 (ms) | Server Exec Avg (ms) |
 | :--- | ---: | ---: | ---: | ---: |
-| `health_check` | 1.403 | 1.304 | 1.847 | 0.006 |
-| `get_active_window` | 1.471 | 1.386 | 1.508 | 0.193 |
-| `capture_screen` (JPEG 1280w + `ImageContent`) | 43.325 | 42.023 | 47.803 | 40.704 |
-| `mouse_click` | 2.273 | 2.078 | 2.800 | 0.726 |
-| `keyboard_write` (20 chars) | 1.552 | 1.353 | 2.156 | 0.272 |
-| `find_ui_element` | 1.985 | 1.387 | 1.858 | 0.622 |
-| `get_cpu_usage` | 1.418 | 1.374 | 1.498 | 0.172 |
-| `get_memory_usage` | 8.970 | 1.505 | 2.325 | 7.630 |
-
-**Keyboard Throughput (`keyboard_write`):** `73,488.9 chars/sec` local · `12,885.4 chars/sec` end-to-end MCP `stdio`.
+| `health_check` | 1.498 | 1.403 | 1.987 | 0.032 |
+| `get_active_window` | 1.487 | 1.399 | 1.553 | 0.183 |
+| `map_roi_coordinates` | 1.471 | 1.387 | 1.591 | 0.019 |
+| `capture_screen` (JPEG 1280w + `ImageContent`) | 39.427 | 37.215 | 41.375 | 37.028 |
+| `capture_active_window` | 7.185 | 6.910 | 7.435 | 5.430 |
+| `capture_screen_region` (`360×160`) | 6.909 | 6.926 | 7.306 | 5.262 |
+| `mouse_click` | 2.394 | 2.212 | 2.658 | 0.748 |
+| `keyboard_write` (20 chars) | 9.272 | 9.111 | 9.913 | 7.504 |
+| `find_ui_element` | 3.429 | 1.518 | 2.209 | 1.948 |
+| `get_cpu_usage` | 1.549 | 1.502 | 1.561 | 0.200 |
+| `get_memory_usage` | 9.080 | 1.516 | 2.317 | 7.729 |
 
 Re-run benchmarks anytime:
 ```powershell
@@ -204,7 +217,7 @@ python benchmarks\benchmark.py
 
 ## Automated Testing
 
-Run the full unit and integration test suite (27 tests):
+Run the full unit and integration test suite (34 tests):
 
 ```powershell
 python -m pytest -v

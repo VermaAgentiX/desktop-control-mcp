@@ -103,16 +103,52 @@ async def run_benchmarks(iterations: int = 20) -> dict[str, Any]:
         # ---------------------------------------------------------------------
         # 1. Local Core Execution Benchmarks
         # ---------------------------------------------------------------------
-        cap_times, enc_times, scr_total = [], [], []
+        cap_times, enc_times, scr_total, full_bytes = [], [], [], []
         for _ in range(iterations):
             t0 = now_ns()
             res = screen_core.capture_screen(image_format="jpeg", quality=80, max_width=1280)
             scr_total.append(elapsed_ms(t0))
             cap_times.append(res["capture_ms"])
             enc_times.append(res["encode_ms"])
+            full_bytes.append(res["bytes_size"])
         results["local"]["screenshot_capture_ms"] = _stats(cap_times, iterations)
         results["local"]["screenshot_encode_ms"] = _stats(enc_times, iterations)
         results["local"]["screenshot_total_ms"] = _stats(scr_total, iterations)
+        results["local"]["fullscreen_avg_bytes"] = int(sum(full_bytes) / len(full_bytes))
+
+        # ROI capture (400x300) vs Full Screen comparison
+        roi_cap, roi_enc, roi_total, roi_bytes = [], [], [], []
+        for _ in range(iterations):
+            t0 = now_ns()
+            res = screen_core.capture_screen_region(
+                pos["left"], pos["top"], 360, 160, image_format="jpeg", quality=80
+            )
+            roi_total.append(elapsed_ms(t0))
+            roi_cap.append(res["capture_ms"])
+            roi_enc.append(res["encode_ms"])
+            roi_bytes.append(res["bytes_size"])
+        results["local"]["roi_capture_ms"] = _stats(roi_cap, iterations)
+        results["local"]["roi_encode_ms"] = _stats(roi_enc, iterations)
+        results["local"]["roi_total_ms"] = _stats(roi_total, iterations)
+        results["local"]["roi_avg_bytes"] = int(sum(roi_bytes) / len(roi_bytes))
+
+        avg_full_b = max(1, results["local"]["fullscreen_avg_bytes"])
+        avg_roi_b = results["local"]["roi_avg_bytes"]
+        avg_full_ms = max(0.001, results["local"]["screenshot_total_ms"]["avg_ms"])
+        avg_roi_ms = results["local"]["roi_total_ms"]["avg_ms"]
+        results["local"]["roi_vs_fullscreen_comparison"] = {
+            "bandwidth_reduction_pct": round((1.0 - (avg_roi_b / float(avg_full_b))) * 100.0, 2),
+            "latency_speedup_x": round(avg_full_ms / max(0.001, avg_roi_ms), 2),
+        }
+
+        diff_times = []
+        screen_core.reset_change_baseline()
+        screen_core.compute_changed_regions(monitor=1)
+        for _ in range(iterations):
+            t0 = now_ns()
+            screen_core.compute_changed_regions(monitor=1)
+            diff_times.append(elapsed_ms(t0))
+        results["local"]["changed_region_diff_ms"] = _stats(diff_times, iterations)
 
         win_times = []
         for _ in range(iterations):
@@ -190,6 +226,16 @@ async def run_benchmarks(iterations: int = 20) -> dict[str, Any]:
             results["mcp_stdio"]["get_active_window"] = await _bench_tool("get_active_window", {"refresh": True})
             results["mcp_stdio"]["capture_screen"] = await _bench_tool(
                 "capture_screen", {"image_format": "jpeg", "quality": 80, "max_width": 1280}
+            )
+            results["mcp_stdio"]["capture_active_window"] = await _bench_tool(
+                "capture_active_window", {"image_format": "jpeg", "quality": 80}
+            )
+            results["mcp_stdio"]["capture_screen_region"] = await _bench_tool(
+                "capture_screen_region",
+                {"x": pos["left"], "y": pos["top"], "width": 360, "height": 160, "image_format": "jpeg"},
+            )
+            results["mcp_stdio"]["map_roi_coordinates"] = await _bench_tool(
+                "map_roi_coordinates", {"roi_x": 100, "roi_y": 50}
             )
             results["mcp_stdio"]["mouse_click_instant"] = await _bench_tool(
                 "mouse_click", {"x": click_x, "y": click_y, "button": "left", "duration": 0.0}
